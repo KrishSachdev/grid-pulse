@@ -1,0 +1,163 @@
+{
+  "state": "maharashtra",
+  "window": [
+    "2026-08-10",
+    "2026-12-02"
+  ],
+  "data": {
+    "hours_possible": 2760,
+    "hours_collected": 2758,
+    "removed_zero": 1,
+    "removed_frozen": 53,
+    "hours_used": 2704,
+    "source_vidyutpravah": 1630,
+    "source_merit": 1128
+  },
+  "test_days": 74,
+  "first_test_day": "2026-09-14",
+  "last_test_day": "2026-12-02",
+  "scored_hours": 1629,
+  "min_train_days": 28,
+  "issue_time": "00:00 IST on the target day, demand known up to 23:00 the day before",
+  "weather_inputs": "Open-Meteo day-ahead forecast (previous_day1), not observations",
+  "models": [
+    {
+      "id": "persistence",
+      "label": "Same hour yesterday",
+      "mape": 3.32,
+      "smape": 3.3,
+      "mae_mw": 865,
+      "rmse_mw": 1256,
+      "skill_vs_seasonal_naive": 0.457,
+      "skill_ci95": [
+        0.34,
+        0.566
+      ],
+      "skill_vs_persistence": 0.0,
+      "skill_vs_persistence_ci95": [
+        0.0,
+        0.0
+      ],
+      "days_better_than_persistence": 0.0,
+      "daily_peak_mape": 3.46
+    },
+    {
+      "id": "seasonal_naive",
+      "label": "Same hour, same weekday last week",
+      "mape": 6.32,
+      "smape": 6.16,
+      "mae_mw": 1592,
+      "rmse_mw": 2168,
+      "skill_vs_seasonal_naive": 0.0,
+      "skill_ci95": [
+        0.0,
+        0.0
+      ],
+      "skill_vs_persistence": -0.84,
+      "skill_vs_persistence_ci95": [
+        -1.271,
+        -0.521
+      ],
+      "days_better_than_persistence": 0.243,
+      "daily_peak_mape": 6.74
+    },
+    {
+      "id": "mean7",
+      "label": "Average of the same hour over the last 7 days",
+      "mape": 4.3,
+      "smape": 4.18,
+      "mae_mw": 1082,
+      "rmse_mw": 1566,
+      "skill_vs_seasonal_naive": 0.32,
+      "skill_ci95": [
+        0.235,
+        0.395
+      ],
+      "skill_vs_persistence": -0.251,
+      "skill_vs_persistence_ci95": [
+        -0.528,
+        -0.072
+      ],
+      "days_better_than_persistence": 0.405,
+      "daily_peak_mape": 4.8
+    },
+    {
+      "id": "ridge",
+      "label": "Ridge regression (lags + calendar + day-ahead weather)",
+      "mape": 3.12,
+      "smape": 3.08,
+      "mae_mw": 800,
+      "rmse_mw": 1066,
+      "skill_vs_seasonal_naive": 0.498,
+      "skill_ci95": [
+        0.427,
+        0.578
+      ],
+      "skill_vs_persistence": 0.076,
+      "skill_vs_persistence_ci95": [
+        -0.052,
+        0.197
+      ],
+      "days_better_than_persistence": 0.5,
+      "daily_peak_mape": 2.77
+    },
+    {
+      "id": "xgb_noweather",
+      "label": "XGBoost without weather (lags + calendar)",
+      "mape": 3.15,
+      "smape": 3.09,
+      "mae_mw": 810,
+      "rmse_mw": 1162,
+      "skill_vs_seasonal_naive": 0.491,
+      "skill_ci95": [
+        0.41,
+        0.576
+      ],
+      "skill_vs_persistence": 0.063,
+      "skill_vs_persistence_ci95": [
+        -0.073,
+        0.181
+      ],
+      "days_better_than_persistence": 0.581,
+      "daily_peak_mape": 3.83
+    },
+    {
+      "id": "xgb",
+      "label": "XGBoost (lags + calendar + day-ahead weather)",
+      "mape": 3.11,
+      "smape": 3.06,
+      "mae_mw": 798,
+      "rmse_mw": 1127,
+      "skill_vs_seasonal_naive": 0.498,
+      "skill_ci95": [
+        0.424,
+        0.572
+      ],
+      "skill_vs_persistence": 0.077,
+      "skill_vs_persistence_ci95": [
+        -0.042,
+        0.184
+      ],
+      "days_better_than_persistence": 0.527,
+      "daily_peak_mape": 3.57
+    }
+  ],
+  "best": "xgb",
+  "worst_days_best_model": {
+    "2026-11-09": 14.4,
+    "2026-11-08": 10.93,
+    "2026-09-14": 9.43,
+    "2026-10-20": 8.86,
+    "2026-09-25": 7.44
+  },
+  "holidays": {
+    "2026-08-15": "Independence Day",
+    "2026-09-14": "Ganesh Chaturthi",
+    "2026-10-02": "Gandhi Jayanti",
+    "2026-10-20": "Dussehra",
+    "2026-11-08": "Diwali (Laxmi Pujan)",
+    "2026-11-10": "Diwali (Bali Pratipada)",
+    "2026-11-11": "Bhaubeej",
+    "2026-11-24": "Guru Nanak Jayanti"
+  }
+}

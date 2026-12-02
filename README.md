@@ -1,99 +1,100 @@
 # Grid Pulse
 
-**On-the-record electricity demand forecasting for Indian states.**
+**Hourly electricity demand for Maharashtra, collected live for 115 days, and an honest test of day-ahead forecasts.**
 
-Most demand-forecasting projects show you a backtest: "my model would have scored X on last year's data." Grid Pulse does the opposite. It collects live grid data every hour, and — once forecasting starts — will publish each day's forecast to this public repository **before that day begins**. The git commit history is a tamper-proof timestamp: nobody can quietly improve a forecast after the fact. When the real numbers come in, they get scored against the forecast and against two honest baselines (persistence, seasonal-naive), and the running accuracy record stays public forever, mistakes included.
+India publishes live state electricity demand on government dashboards, but keeps no public hourly archive. Grid Pulse built one: a small script on a home server read Maharashtra's live demand and weather every hour from **10 August to 2 December 2026** and committed each reading to this repository. It then tested whether trained models can forecast tomorrow's 24 hours better than simple rules of thumb.
 
-Maharashtra is the first state. More states are planned once the pipeline is proven.
+**Dashboard:** [`docs/`](docs/) (GitHub Pages: `https://krishsachdev.github.io/grid-pulse/`) · **Full results:** [`backtest/RESULTS.md`](backtest/RESULTS.md)
 
-## Status (26 September 2026) — read this before assuming anything is running
+## Status: finished
 
-- **Data collection: live and healthy.** A small script on Krish's home NAS (Synology) has been polling live grid data every hour since **10 August 2026**. From that date through 25 September 2026 it captured **100% of hours for both demand and weather (1,128 of 1,128 possible hours each)**. See [`PLAN.md`](PLAN.md) for the full data-quality numbers.
-- **Forecasting: not started yet.** There is no model, no forecast files, and no scoreboard in this repository yet. `forecasts/` and `scores/` directories don't exist. Anyone looking for "the forecast" today will not find one — that's the honest state of the project, not a bug.
-- **Why publish now, before forecasting exists?** So the *data collection* itself is on the record. The `data/` commit history already proves when each hourly reading was captured.
+This is a finished portfolio project, not a live service. Collection stopped on 3 December 2026. No daily forecasts are published.
 
-## Data sources and their terms
+## Results
 
-| Source | What we take | Terms / notes |
+At midnight, forecast each hour of the coming day. 74 test days (14 Sep – 2 Dec 2026), models retrained before each day on earlier days only.
+
+| Method | Avg error (MAPE) | Skill vs last week's curve | Skill vs yesterday's curve |
+|---|---|---|---|
+| XGBoost + day-ahead weather | **3.11%** | **+49.8%** (95% CI +42% to +57%) | +7.7% (95% CI −4% to +18%) |
+| Ridge regression + weather | 3.12% | +49.8% | +7.6% |
+| XGBoost, no weather | 3.15% | +49.1% | +6.3% |
+| Persistence (same hour yesterday) | 3.32% | +45.7% | — |
+| 7-day average | 4.30% | +32.0% | −25.1% |
+| Seasonal-naive (same hour last week) | 6.32% | — | −84.0% |
+
+What it shows:
+
+- **The models clearly beat seasonal-naive** (last week's curve) by about half.
+- **They do not clearly beat persistence** (yesterday's curve). The gain is about 8%, but the 95% range includes zero and the best model wins on only 53% of days. In Maharashtra's autumn, yesterday is already a very good guess.
+- **Weather adds little** in this season (3.11% with it, 3.15% without). Summer heat would be the real test.
+- **Festivals are the biggest misses** (Diwali 8–9 Nov, Ganesh Chaturthi, Dussehra). The data holds only one Diwali, so no model could learn it in advance.
+
+## How the test was honest
+
+- **No look-ahead:** each forecast uses demand up to 23:00 the day before, and the day-ahead weather *forecast* (Open-Meteo previous-day runs), never the weather that actually happened.
+- **Rolling origin:** for every test day, models are refit on all earlier days only. No random splits.
+- **Fixed settings:** model settings were chosen before the test and not tuned on it.
+- **Strong baselines:** scored against persistence and seasonal-naive, with bootstrap confidence intervals over days.
+- **Data cleaning is stated:** 1 zero reading and 53 hours where a portal froze (same value 3+ hours in a row) were removed; 2,704 of 2,760 hours used.
+
+## Data
+
+| Source | What | Notes |
 |---|---|---|
-| [vidyutpravah.in](https://vidyutpravah.in) (Ministry of Power) | Live per-state "Demand Met" (MW), polled hourly | Public government dashboard, no API key or login. No `robots.txt` is published; we poll at a modest hourly cadence with a descriptive User-Agent and don't hammer the site. |
-| [meritindia.in](https://meritindia.in) (Ministry of Power, MERIT portal) | Same live demand figure, used only as a failover when vidyutpravah is unreachable | Same public-dashboard basis as above. |
-| [Open-Meteo](https://open-meteo.com) | Hourly temperature, humidity, and apparent temperature for Mumbai, Pune, Nagpur, and Nashik, combined into a population-weighted Maharashtra figure | Free and keyless for non-commercial use per Open-Meteo's terms; no login required. |
-| [Grid-India (formerly POSOCO) daily PSP reports](https://www.grid-india.in) | Daily per-state peak demand and energy met, used only for historical backfill (`data/history/psp/`), not live collection | Government-published daily operational reports (XLS). We derive/aggregate from these; we have not re-published the raw government files themselves. |
+| [vidyutpravah.in](https://vidyutpravah.in) (Ministry of Power) | Live Maharashtra "Demand Met" (MW), read hourly | Main source |
+| [meritindia.in](https://meritindia.in) (Ministry of Power) | Same figure | Failover; carried most hours in October and November 2026, when vidyutpravah was often unreachable |
+| [Open-Meteo](https://open-meteo.com) | Hourly temperature, humidity, rain, cloud for Mumbai, Pune, Nagpur, Nashik (population-weighted) | Observed weather collected live; day-ahead forecasts fetched for the backtest |
+| [Grid-India PSP reports](https://www.grid-india.in) | Daily peak + energy, 2023-04 → 2026-07 | Historical backfill only |
 
-We publish our own collected readings (`data/raw/`) and derived history (`data/history/`) here. We do not republish anyone else's raw files.
-
-## Data folder layout
+Collection coverage, 10 Aug – 2 Dec 2026: **2,758 of 2,760 hours** of demand (99.9%). Every failed reading is kept as a gap record (`"ok": false`), so nothing is silently missing.
 
 ```
 data/
-  raw/
-    demand/YYYY-MM-DD.jsonl     # one line per hourly reading attempt, Maharashtra demand (MW)
-    weather/YYYY-MM-DD.jsonl    # one line per hourly reading attempt, MH weather
-  history/
-    psp/maharashtra.jsonl       # daily peak MW + energy MU, backfilled from Grid-India PSP reports, 2023-04-01 onward
+  raw/demand/YYYY-MM-DD.jsonl        hourly demand attempts (IST day files)
+  raw/weather/YYYY-MM-DD.jsonl       hourly observed weather attempts
+  history/psp/maharashtra.jsonl      daily peak + energy, 2023-04-01 → 2026-07-15
+  history/weather/maharashtra_dayahead.csv   day-ahead weather forecasts used by the backtest
 ```
 
-Filenames are the **IST calendar day** the reading belongs to (India has one timezone, no DST). Each line is a small JSON record. A record that failed to fetch is still written, as a "gap" record (`"ok": false`) — so a missing hour is always visible in the data itself, never silently dropped.
-
-Demand record (successful):
+Demand record:
 ```json
-{"ts_ist": "2026-09-25T00:00:02+05:30", "ts_utc": "2026-09-24T18:30:02+00:00",
- "slot": "2026-09-25T00:00", "state": "maharashtra", "source": "vidyutpravah",
- "ok": true, "demand_met_mw": 25669, "prev_demand_met_mw": 25155, "exchange_price_rs": 10.0}
+{"ts_ist": "2026-09-25T00:00:02+05:30", "slot": "2026-09-25T00:00", "state": "maharashtra",
+ "source": "vidyutpravah", "ok": true, "demand_met_mw": 25669}
 ```
 
-Weather record (successful): a weighted `temp_c` / `rh_pct` / `apparent_c` for the hour, plus the per-city breakdown that produced it, under `cities`.
+## Run it yourself
 
-### Loading the data in Python
-
-The data is public and lives on GitHub's raw-content CDN, so you can load it from anywhere without cloning the repo:
-
-```python
-import json
-import urllib.request
-
-day = "2026-09-25"
-url = f"https://raw.githubusercontent.com/KrishSachdev/grid-pulse/main/data/raw/demand/{day}.jsonl"
-
-records = []
-with urllib.request.urlopen(url) as resp:
-    for line in resp:
-        line = line.strip()
-        if line:
-            records.append(json.loads(line))
-
-good = [r for r in records if r.get("ok")]
-print(f"{len(good)}/{len(records)} hours captured on {day}")
-print("demand range (MW):", min(r["demand_met_mw"] for r in good), "-", max(r["demand_met_mw"] for r in good))
+```
+pip install pandas numpy scikit-learn xgboost
+python -m backtest.fetch_weather_dayahead   # optional: re-download day-ahead weather
+python -m backtest.run_backtest             # ~30 s; writes backtest/results/, backtest/RESULTS.md, docs/data/data.js
 ```
 
-To list which day-files exist without knowing the dates in advance, use the GitHub contents API (public, no token needed):
-```
-https://api.github.com/repos/KrishSachdev/grid-pulse/contents/data/raw/demand
-```
+Then open `docs/index.html` in a browser (works straight from disk, no server).
 
-## How collection works
+## Repository
 
-A Python script (`collector/`) runs every 15 minutes on a small home server (a Synology NAS), tries the live government demand portal for Maharashtra, fails over to a second portal if the first is down, fetches matching weather from Open-Meteo, and commits+pushes any new hourly readings straight to this repository — one commit per collection run. It's deliberately simple: stdlib-only Python, no dependencies to install, and it's built to never crash (a failed fetch just writes a gap record and the next attempt tries again). Full details, including why it runs on a home server rather than GitHub's own cloud runners (they're blocked from reaching Indian grid portals), are in [`collector/README.md`](collector/README.md).
+| Folder | What |
+|---|---|
+| `collector/` | The collection scripts (stdlib-only Python 3.8; ran every 15 min on a Synology NAS, pushing to this repo). See [`collector/README.md`](collector/README.md). |
+| `backtest/` | Day-ahead weather fetch, the backtest, and results |
+| `docs/` | Static dashboard (plain HTML/CSS/JS, no libraries) |
+| `data/` | All collected data |
+| `DATA-SOURCES.md`, `PLAN.md` | Source research and the project log |
 
-## Dashboard
+Why a home server: GitHub's cloud runners were blocked from the Indian grid portals (343 of 343 attempts failed, mid-July to 10 Aug 2026), so collection moved to a NAS in India on 10 Aug 2026.
 
-A live dashboard (Maharashtra demand vs last week, daily peaks, collection health, temperature vs demand) is in [`docs/`](docs/). It reads data directly from this repository's raw files, so it's always current wherever it's hosted.
+## What I would do next
 
-## Roadmap
-
-1. ~~Find a reliable live per-state demand feed~~ — done.
-2. ~~Collect demand + weather hourly, prove the pipeline is reliable~~ — done, running since 10 Aug 2026.
-3. **Backtest a forecasting model** (persistence and seasonal-naive baselines first, then a proper model) against the accumulated data — not started.
-4. Go operational: commit each day's next-24h forecast before that day starts, score it once actuals arrive, keep the scoreboard public and never edit past results.
-5. Add more states (Delhi, Gujarat, Tamil Nadu, Uttar Pradesh planned).
-6. Publish the honest accuracy record and, eventually, write up the results.
+- Collect a full year, so summer heat and a second Diwali are in the data.
+- Add a festival calendar feature that works from one year to the next.
+- Add more states (Delhi, Gujarat, Tamil Nadu, Uttar Pradesh).
 
 ## Licence
 
-Not yet formally declared — see the licensing note in [`PLAN.md`](PLAN.md). In short: the collector code is intended to be MIT-licensed; the data we collect ourselves is intended to be openly reusable with attribution; a couple of upstream sources (noted above) carry their own terms that any reuse should respect.
+Not yet declared — see the licence note in [`PLAN.md`](PLAN.md). Upstream sources keep their own terms.
 
-## Project owner
+## Author
 
 Krish Sachdev — [github.com/KrishSachdev](https://github.com/KrishSachdev)

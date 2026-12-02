@@ -4,7 +4,7 @@
 
 **Why it's novel (verified July 2026):** Academic studies exist (offline XGBoost state-level demand models, an MIT thesis on data-poor Indian forecasting — see CONTEXT.md) and government dashboards *display* demand, but **nobody runs an open operational system with an on-the-record forecast history**. "My model has been publicly on the record for N days with X% MAPE vs baseline" is a claim no student portfolio makes. The git commit history is the tamper-proof timestamp.
 
-**Status (2026-09-26):** Phase 0 ✅ · Phase 1 ✅ — NAS collecting Maharashtra demand + weather hourly, 100% coverage since 2026-08-10 · **Next: Phase 2 (backtesting)** — not started.
+**Status (2026-12-03): FINISHED as a portfolio project.** Krish, 3 Dec: "stop it, test it, make a dashboard and put it on GitHub, no daily forecast, just a project". Phase 0 ✅ · Phase 1 ✅ (collection 10 Aug → 2 Dec, stopped 3 Dec) · Phase 2 ✅ backtest done · Phase 3 ❌ dropped (no daily forecast, no scoreboard) · Phase 4 ✅ static dashboard in `docs/`. See "Wrap-up — 2026-12-03" below. Phases 3–5 are kept below as history only.
 
 **Deliverables:**
 1. An accumulated open dataset of Indian state-level demand + weather
@@ -71,7 +71,7 @@ Ran a Python check over every file in `data/raw/demand/` and `data/raw/weather/`
 
 ## Phase 2 — Backtesting (offline, honest)
 
-**Not started.** Prerequisites: top up PSP history (stops 2026-07-15 — `python -m collector.backfill_psp --since 2026-07-15`), and backfill Open-Meteo *archive* weather for 2023-04 onward to match the training period (the archive API returns years per request).
+**✅ Done 2026-12-03 — see Wrap-up below and `backtest/RESULTS.md`.** Original plan (kept for history): Prerequisites: top up PSP history (stops 2026-07-15 — `python -m collector.backfill_psp --since 2026-07-15`), and backfill Open-Meteo *archive* weather for 2023-04 onward to match the training period (the archive API returns years per request).
 
 - Baselines that must be beaten and must stay on the scoreboard forever: **persistence** (same hour yesterday) and **seasonal-naive** (same hour, same weekday last week).
 - Model v1: LightGBM/XGBoost — lags (24h/48h/168h), calendar features (weekday, holiday calendar incl. Indian festivals — Diwali is a famous demand event), weather forecast features (temp/humidity/heat-index; use *forecast* weather in features, not actuals — the operational system won't have actuals).
@@ -79,6 +79,8 @@ Ran a Python check over every file in `data/raw/demand/` and `data/raw/weather/`
 - Only go operational when v1 beats seasonal-naive out-of-sample by a margin worth publishing.
 
 ## Phase 3 — Go operational (the differentiating phase)
+
+**❌ Dropped 2026-12-03 (Krish: no daily forecast, just a project).** Original plan:
 
 - Daily job (e.g. 22:00 IST): generate next-day 24h hourly forecast per state → commit `forecasts/MH/YYYY-MM-DD.json` **before the target day begins**. Commits are the timestamp; forecasts are immutable — never rewritten, wrong ones stay in history.
 - Daily scoring job: once actuals land, write `scores/MH/YYYY-MM-DD.json` (per-hour APE, daily MAPE, skill vs both baselines).
@@ -133,6 +135,26 @@ No code was edited. If either of the above is ever worth fixing, remember: **the
 - Review fixes the same night (maintenance chat): the folder was renamed `site/` → `docs/`, because GitHub Pages can only serve the repo root or `/docs` (not `/site`). The chart axes now hug the data (they ran to 50,000 MW for ~30,000 MW of demand). Today counts only the hours that have started, so the health strip, coverage and "full days" no longer call a normal night "mostly missed". Checked in the browser: 100% coverage, 13/13 full days, today 4/4 hours so far, zero console errors.
 - **To publish (Krish):** `git pull`, commit, push, then Settings → Pages → Deploy from a branch → `main` / `/docs`.
 
+## Wrap-up — 2026-12-03
+
+**1. Collector stopped (NAS).** Pulled the repo first (it was ~2 months behind; NAS had pushed data to 3 Dec 01:00). I can't log in to the NAS (no SSH key on the PC), so Krish does it in DSM: Control Panel → Task Scheduler → untick the task running `collector/run_nas.sh` → OK. Optional: delete the NAS GitHub token. **Krish must disable the task before pushing**, or the NAS keeps pushing data commits. Backtest data ends 2 Dec (last full day) whatever else lands.
+
+**Fresh data check (10 Aug → 2 Dec, 115 days):** demand 2,758 / 2,760 hours (only 2026-09-29 short, 22 h); weather 2,755 / 2,760. New since the September check:
+- vidyutpravah became unreliable from ~4 Oct; MERIT failover carried most hours in Oct (648 of 744) and Nov (443 of 720). The monitoring gap flagged in the code review happened, but the failover kept the data whole.
+- One zero reading (2026-11-08 00:00, MERIT) and stale runs where a portal froze (e.g. 5 Oct 21:00 → 6 Oct 09:00 same value). Cleaning rule in the backtest: drop values < 10,000 MW, and drop repeats once a value has stayed the same 3+ hours (keep the first). 1 + 53 hours removed → 2,704 used.
+- Demand range after cleaning ~19–33.7 GW (Oct evenings reached 33 GW).
+
+**2. Backtest (`backtest/`).**
+- `fetch_weather_dayahead.py` → `data/history/weather/maharashtra_dayahead.csv`: Open-Meteo Previous Runs API (`*_previous_day1`), same 4 cities + weights as the collector. Day-ahead forecasts, not observations.
+- `run_backtest.py`: issue at 00:00 IST for the 24 h of that day, demand known to 23:00 the day before. Rolling origin, refit daily, 28 training days first → 74 test days (14 Sep → 2 Dec), 1,629 scored hours. Settings fixed in advance (XGBoost 400 trees, depth 4, lr 0.05; ridge alpha 3). Holidays: Maharashtra 2026 list (15 Aug, 14 Sep, 2 Oct, 20 Oct, 8/10/11 Nov, 24 Nov) + Diwali-week flag.
+- Results: XGBoost + weather 3.11% MAPE, ridge 3.12%, XGBoost no weather 3.15%, persistence 3.32%, 7-day mean 4.30%, seasonal-naive 6.32%. Skill vs seasonal-naive +49.8% (95% CI +42 to +57%). **Skill vs persistence +7.7% (95% CI −4 to +18%) — not significant**; best model beats persistence on 53% of days. Worst days: 9 Nov 14.4%, 8 Nov (Diwali) 10.9%, 14 Sep (Ganesh) 9.4%, 20 Oct (Dussehra) 8.9%.
+- Honest reading: the PLAN's go-live bar (beat seasonal-naive) is met, but persistence is the real bar in autumn and isn't clearly beaten. Weather adds little in this season.
+- Not done (out of scope for a finished project): daily-peak model on the PSP history (PSP not topped up past 2026-07-15), more states.
+
+**3. Dashboard (`docs/`).** Rebuilt as a static snapshot: `docs/data/data.js` (written by `run_backtest.py`) instead of live fetches from raw.githubusercontent. Key numbers, full hourly series, method scores + table, day-by-day forecast vs actual picker, error per day / per hour, temp vs demand, verdict, method. Light + dark, hover tooltips. Checked in headless Chrome at desktop and phone width.
+
+**4. README** rewritten as a finished project (results table, how the test was honest, data, how to rerun). Krish commits + pushes (commands in the thread reply), then turns on Pages (`main` / `/docs`).
+
 ## Timeline snapshot
 
 | When | What |
@@ -140,7 +162,7 @@ No code was edited. If either of the above is ever worth fixing, remember: **the
 | Session 1 | ✅ Phase 0 recon → DATA-SOURCES.md; hourly = GO (live via vidyutpravah collector), daily model also viable with PSP backfill |
 | Week 1 (07-12) | ✅ Collector + 1,195-day PSP backfill landed; Actions demand collection turned out to be blocked (see Phase 1 history) |
 | Week 5 (08-10) | ✅ Collector moved to the NAS — 100% hourly coverage since |
-| Next | Phase 2 backtesting; beat seasonal-naive convincingly |
+| 12-03 | ✅ Collector stopped, backtest done (beats seasonal-naive, ~ties persistence), static dashboard, README → finished project |
 | After that | Operational forecasts on the record, scoreboard starts |
 | Then | Dashboard + portfolio row (once the scoreboard has ≥2 weeks) |
 | Ongoing | More states, paper draft when 60–90 days of record exist |

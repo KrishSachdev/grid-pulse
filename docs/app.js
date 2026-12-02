@@ -1,375 +1,317 @@
-/* Grid Pulse dashboard — no build step, no CDN, plain fetch + inline SVG. */
-
-const REPO_RAW = "https://raw.githubusercontent.com/KrishSachdev/grid-pulse/main/data/raw";
-const WINDOW_DAYS = 14;
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-// ---------- date helpers (calendar-label arithmetic; India has one timezone, no DST) ----------
-
-function istTodayStr() {
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
-  });
-  return fmt.format(new Date()); // "YYYY-MM-DD"
-}
-
-function addDaysToDateStr(dateStr, delta) {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() + delta);
-  return dt.toISOString().slice(0, 10);
-}
-
-function shortLabel(dateStr) {
-  const [, m, d] = dateStr.split("-");
-  return `${d}/${m}`;
-}
-
-// ---------- data fetch ----------
-
-async function fetchDay(kind, dateStr) {
-  const url = `${REPO_RAW}/${kind}/${dateStr}.jsonl`;
-  try {
-    const res = await fetch(url, { cache: "no-store" });
-    if (!res.ok) return [];
-    const text = await res.text();
-    return text
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .map((l) => {
-        try {
-          return JSON.parse(l);
-        } catch (e) {
-          return null;
-        }
-      })
-      .filter(Boolean);
-  } catch (e) {
-    return [];
-  }
-}
-
-// ---------- small SVG chart helpers ----------
-
-function el(tag, attrs) {
-  const e = document.createElementNS(SVG_NS, tag);
-  for (const k in attrs) e.setAttribute(k, attrs[k]);
-  return e;
-}
-
-function clearSvg(svg) {
-  while (svg.firstChild) svg.removeChild(svg.firstChild);
-}
-
-const CHART_W = 460, CHART_H = 240;
-const PAD = { l: 44, r: 12, t: 12, b: 28 };
-
-// Axis range that hugs the data: a round step (1/2/2.5/5 x 10^k) giving about
-// 4-5 gridlines, with both ends snapped to that step. (The old version rounded
-// the max alone to 1/2/5 x 10^k, so ~32,000 MW became a 50,000 MW axis.)
-function niceScale(lo, hi, floorAtZero) {
-  if (floorAtZero) lo = 0;
-  if (!(hi > lo)) hi = lo + 1;
-  const raw = (hi - lo) / 4;
-  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((c) => c >= raw);
-  const yMin = Math.max(0, Math.floor(lo / step) * step);
-  const yMax = Math.ceil(hi / step) * step;
-  return { yMin, yMax, grid: Math.round((yMax - yMin) / step) };
-}
-
-function drawAxes(svg, yMax, yMin, xLabels, gridCount = 4) {
-  const innerH = CHART_H - PAD.t - PAD.b;
-  const innerW = CHART_W - PAD.l - PAD.r;
-  for (let i = 0; i <= gridCount; i++) {
-    const y = PAD.t + (innerH * i) / gridCount;
-    svg.appendChild(el("line", {
-      x1: PAD.l, x2: CHART_W - PAD.r, y1: y, y2: y, class: "grid-line",
-    }));
-    const val = yMax - ((yMax - yMin) * i) / gridCount;
-    const label = el("text", { x: PAD.l - 6, y: y + 3, class: "axis-text", "text-anchor": "end" });
-    label.textContent = Math.round(val).toLocaleString();
-    svg.appendChild(label);
-  }
-  if (xLabels) {
-    const step = Math.max(1, Math.floor(xLabels.length / 7));
-    xLabels.forEach((lab, i) => {
-      if (i % step !== 0 && i !== xLabels.length - 1) return;
-      const x = PAD.l + (innerW * i) / Math.max(1, xLabels.length - 1);
-      const t = el("text", { x, y: CHART_H - 8, class: "axis-text", "text-anchor": "middle" });
-      t.textContent = lab;
-      svg.appendChild(t);
-    });
-  }
-  return { innerW, innerH };
-}
-
-function lineChart(svg, series, xLabels) {
-  clearSvg(svg);
-  const allVals = series.flatMap((s) => s.values.filter((v) => v !== null && v !== undefined));
-  if (!allVals.length) {
-    svg.appendChild(el("text", { x: CHART_W / 2, y: CHART_H / 2, class: "axis-text", "text-anchor": "middle" }))
-      .textContent = "No data";
+/* Grid Pulse dashboard: static, no libraries. Data: window.GP_DATA from data/data.js */
+(function () {
+  "use strict";
+  const D = window.GP_DATA;
+  const status = document.getElementById("status");
+  if (!D) {
+    status.hidden = false;
+    status.textContent = "Could not load data/data.js. Run: python -m backtest.run_backtest";
     return;
   }
-  const rawMax = Math.max(...allVals);
-  const rawMin = Math.min(...allVals);
-  const { yMin, yMax, grid } = niceScale(rawMin * 0.97, rawMax * 1.03);
-  const n = series[0].values.length;
-  const { innerW, innerH } = drawAxes(svg, yMax, yMin, xLabels, grid);
+  const S = D.summary;
+  const NS = "http://www.w3.org/2000/svg";
+  const M = Object.fromEntries(S.models.map(m => [m.id, m]));
+  const BEST = S.best;
+  const NAMES = {
+    persistence: "Persistence (yesterday)", seasonal_naive: "Seasonal-naive (last week)",
+    mean7: "7-day average", ridge: "Ridge regression", xgb_noweather: "XGBoost, no weather",
+    xgb: "XGBoost + weather"
+  };
+  const BASELINES = new Set(["persistence", "seasonal_naive", "mean7"]);
+  // fixed colour per entity (never by rank)
+  const COLOR = { actual: "var(--actual)", [BEST]: "var(--s1)", persistence: "var(--s2)", seasonal_naive: "var(--s3)" };
 
-  series.forEach((s) => {
-    let d = "";
-    let started = false;
-    s.values.forEach((v, i) => {
-      const x = PAD.l + (innerW * i) / Math.max(1, n - 1);
-      if (v === null || v === undefined) {
-        started = false;
-        return;
-      }
-      const y = PAD.t + innerH - ((v - yMin) / (yMax - yMin || 1)) * innerH;
-      d += (started ? "L" : "M") + x.toFixed(1) + "," + y.toFixed(1) + " ";
-      started = true;
+  const fmt = n => n == null ? "–" : Math.round(n).toLocaleString("en-IN");
+  const pct = (x, d = 1) => (x * 100 >= 0 ? "+" : "−") + Math.abs(x * 100).toFixed(d) + "%";
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const dayLabel = iso => { const [, m, d] = iso.slice(0, 10).split("-"); return +d + " " + MON[+m - 1]; };
+  const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const weekday = iso => WD[new Date(iso.slice(0, 10) + "T12:00:00").getDay()];
+
+  function el(tag, attrs, parent) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function niceTicks(lo, hi, n) {
+    const span = hi - lo, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+    const step = [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => span / s <= n) || mag * 10;
+    const out = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6));
+    return out;
+  }
+
+  // ---------- tooltip
+  const tip = document.getElementById("tip");
+  function showTip(ev, title, rows) {
+    tip.innerHTML = "";
+    const t = document.createElement("div"); t.className = "t"; t.textContent = title; tip.appendChild(t);
+    rows.forEach(r => {
+      const row = document.createElement("div"); row.className = "r";
+      const a = document.createElement("span");
+      if (r.color) { const dot = document.createElement("i"); dot.className = "dot"; dot.style.background = r.color; a.appendChild(dot); }
+      a.appendChild(document.createTextNode(r.name));
+      const b = document.createElement("span"); b.textContent = r.value;
+      row.append(a, b); tip.appendChild(row);
     });
-    svg.appendChild(el("path", { d, fill: "none", stroke: s.color, "stroke-width": 2 }));
-  });
-}
-
-function barChart(svg, values, xLabels, colorFn) {
-  clearSvg(svg);
-  const nonNull = values.filter((v) => v !== null && v !== undefined);
-  if (!nonNull.length) {
-    const t = el("text", { x: CHART_W / 2, y: CHART_H / 2, class: "axis-text", "text-anchor": "middle" });
-    t.textContent = "No data";
-    svg.appendChild(t);
-    return;
+    tip.hidden = false;
+    const pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = ev.clientX + pad, y = ev.clientY + pad;
+    if (x + w > innerWidth - 8) x = ev.clientX - w - pad;
+    if (y + h > innerHeight - 8) y = ev.clientY - h - pad;
+    tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px";
   }
-  const rawMax = Math.max(...nonNull);
-  const { yMin, yMax, grid } = niceScale(0, rawMax * 1.05, true);
-  const { innerW, innerH } = drawAxes(svg, yMax, yMin, xLabels, grid);
-  const n = values.length;
-  const bw = (innerW / n) * 0.6;
-  values.forEach((v, i) => {
-    if (v === null || v === undefined) return;
-    const cx = PAD.l + (innerW * (i + 0.5)) / n;
-    const h = ((v - yMin) / (yMax - yMin || 1)) * innerH;
-    const y = PAD.t + innerH - h;
-    svg.appendChild(el("rect", {
-      x: cx - bw / 2, y, width: bw, height: Math.max(1, h),
-      fill: colorFn ? colorFn(v, i) : "var(--accent)", rx: 2,
-    }));
-  });
-}
+  const hideTip = () => { tip.hidden = true; };
 
-function scatterChart(svg, points) {
-  clearSvg(svg);
-  if (!points.length) {
-    const t = el("text", { x: CHART_W / 2, y: CHART_H / 2, class: "axis-text", "text-anchor": "middle" });
-    t.textContent = "No data";
-    svg.appendChild(t);
-    return;
-  }
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
-  const xMax = Math.max(...xs) + 1, xMin = Math.min(...xs) - 1;
-  const { yMin, yMax, grid: gridCount } = niceScale(Math.min(...ys) * 0.97, Math.max(...ys) * 1.03);
-  const innerH = CHART_H - PAD.t - PAD.b;
-  const innerW = CHART_W - PAD.l - PAD.r;
-
-  // y grid + labels (reuse drawAxes logic minus x labels, then add x-axis temp labels manually)
-  for (let i = 0; i <= gridCount; i++) {
-    const y = PAD.t + (innerH * i) / gridCount;
-    svg.appendChild(el("line", { x1: PAD.l, x2: CHART_W - PAD.r, y1: y, y2: y, class: "grid-line" }));
-    const val = yMax - ((yMax - yMin) * i) / gridCount;
-    const label = el("text", { x: PAD.l - 6, y: y + 3, class: "axis-text", "text-anchor": "end" });
-    label.textContent = Math.round(val).toLocaleString();
-    svg.appendChild(label);
-  }
-  for (let i = 0; i <= 4; i++) {
-    const x = PAD.l + (innerW * i) / 4;
-    const val = xMin + ((xMax - xMin) * i) / 4;
-    const t = el("text", { x, y: CHART_H - 8, class: "axis-text", "text-anchor": "middle" });
-    t.textContent = val.toFixed(0) + "°";
-    svg.appendChild(t);
-  }
-
-  points.forEach((p) => {
-    const x = PAD.l + ((p.x - xMin) / (xMax - xMin || 1)) * innerW;
-    const y = PAD.t + innerH - ((p.y - yMin) / (yMax - yMin || 1)) * innerH;
-    svg.appendChild(el("circle", { cx: x, cy: y, r: 2.4, fill: "var(--accent)", opacity: 0.55 }));
-  });
-}
-
-// ---------- data shaping ----------
-
-function hourlySeries(records) {
-  const arr = new Array(24).fill(null);
-  for (const r of records) {
-    if (r.ok && typeof r.demand_met_mw === "number" && r.slot) {
-      const h = parseInt(r.slot.slice(11, 13), 10);
-      arr[h] = r.demand_met_mw;
-    }
-  }
-  return arr;
-}
-
-function dailyPeak(records) {
-  const oks = records.filter((r) => r.ok && typeof r.demand_met_mw === "number");
-  if (!oks.length) return null;
-  return Math.max(...oks.map((r) => r.demand_met_mw));
-}
-
-// Hours a day could have had so far: 24 for past days, only the hours already
-// started for today (IST). Without this, today always looked "mostly missed".
-function expectedHours(dateStr) {
-  if (dateStr !== istTodayStr()) return 24;
-  const h = Number(new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false,
-  }).format(new Date()));
-  return Math.max(1, (h % 24) + 1);
-}
-
-function hoursCaptured(records) {
-  const hours = new Set();
-  for (const r of records) if (r.ok && r.slot) hours.add(r.slot.slice(11, 13));
-  return hours.size;
-}
-
-function latestOkRecord(records) {
-  let best = null;
-  for (const r of records) {
-    if (r.ok && r.ts_ist && (!best || r.ts_ist > best.ts_ist)) best = r;
-  }
-  return best;
-}
-
-// ---------- main ----------
-
-async function main() {
-  const statusEl = document.getElementById("status");
-  try {
-    const today = istTodayStr();
-    const days = [];
-    for (let i = WINDOW_DAYS - 1; i >= 0; i--) days.push(addDaysToDateStr(today, -i));
-
-    const demandByDay = {};
-    const weatherByDay = {};
-    await Promise.all(
-      days.map(async (d) => {
-        const [dem, wea] = await Promise.all([fetchDay("demand", d), fetchDay("weather", d)]);
-        demandByDay[d] = dem;
-        weatherByDay[d] = wea;
-      })
-    );
-
-    // find latest day that actually has demand data (today's file may not exist yet)
-    let latestDay = null;
-    for (let i = days.length - 1; i >= 0; i--) {
-      if ((demandByDay[days[i]] || []).some((r) => r.ok)) {
-        latestDay = days[i];
-        break;
-      }
-    }
-    if (!latestDay) throw new Error("No demand data found in the last " + WINDOW_DAYS + " days.");
-
-    const lastWeekDay = addDaysToDateStr(latestDay, -7);
-    if (!(lastWeekDay in demandByDay)) {
-      demandByDay[lastWeekDay] = await fetchDay("demand", lastWeekDay);
-    }
-
-    // --- chart 1: today vs last week ---
-    const todaySeries = hourlySeries(demandByDay[latestDay] || []);
-    const lastWeekSeries = hourlySeries(demandByDay[lastWeekDay] || []);
-    document.getElementById("legToday").textContent = latestDay;
-    document.getElementById("legLastWeek").textContent = lastWeekDay;
-    const hourLabels = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, "0"));
-    lineChart(
-      document.getElementById("chartWeek"),
-      [
-        { values: todaySeries, color: "var(--accent)" },
-        { values: lastWeekSeries, color: "var(--accent-2)" },
-      ],
-      hourLabels
-    );
-
-    // --- chart 2: daily peak trend ---
-    const peaks = days.map((d) => dailyPeak(demandByDay[d] || []));
-    barChart(document.getElementById("chartPeak"), peaks, days.map(shortLabel), () => "var(--accent)");
-
-    // --- health strip ---
-    const stripEl = document.getElementById("healthStrip");
-    stripEl.innerHTML = "";
-    days.forEach((d) => {
-      const hrs = hoursCaptured(demandByDay[d] || []);
-      const exp = expectedHours(d);
-      const cell = document.createElement("div");
-      cell.className = "health-cell" + (d === today ? " today" : "");
-      // judge by the share of expected hours; the latest hour may still be in flight
-      const share = Math.min(hrs + 1, exp) / exp;
-      let color = "var(--bad)";
-      if (share >= 22 / 24) color = "var(--good)";
-      else if (share >= 0.5) color = "var(--warn)";
-      cell.style.background = color;
-      cell.title = d === today ? `${d} (today so far): ${hrs}/${exp} hours` : `${d}: ${hrs}/24 hours`;
-      const lbl = document.createElement("div");
-      lbl.className = "lbl";
-      lbl.textContent = shortLabel(d);
-      cell.appendChild(lbl);
-      stripEl.appendChild(cell);
+  // ---------- line chart with crosshair
+  function lineChart(host, o) {
+    host.innerHTML = "";
+    const W = Math.max(300, host.clientWidth), H = o.height || 260;
+    const m = { l: 52, r: o.rightPad || 12, t: 10, b: 26 };
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": o.aria || "" }, host);
+    const n = o.xs.length;
+    let lo = Infinity, hi = -Infinity;
+    o.series.forEach(s => s.values.forEach(v => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
+    if (o.yMin != null) lo = o.yMin;
+    const padY = (hi - lo) * 0.06; if (o.yMin == null) lo -= padY; hi += padY;
+    const ticks = niceTicks(lo, hi, 5);
+    lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
+    const X = i => m.l + (n === 1 ? 0 : i / (n - 1)) * (W - m.l - m.r);
+    const Y = v => m.t + (1 - (v - lo) / (hi - lo)) * (H - m.t - m.b);
+    ticks.forEach(t => {
+      el("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), class: "gridline" }, svg);
+      const tx = el("text", { x: m.l - 6, y: Y(t) + 4, "text-anchor": "end" }, svg); tx.textContent = o.yFmt(t);
     });
-
-    // --- scatter: temp vs demand ---
-    const points = [];
-    days.forEach((d) => {
-      const tempByHour = {};
-      for (const r of weatherByDay[d] || []) {
-        if (r.ok && typeof r.temp_c === "number" && r.slot) tempByHour[r.slot.slice(11, 13)] = r.temp_c;
-      }
-      for (const r of demandByDay[d] || []) {
-        if (r.ok && typeof r.demand_met_mw === "number" && r.slot) {
-          const h = r.slot.slice(11, 13);
-          if (h in tempByHour) points.push({ x: tempByHour[h], y: r.demand_met_mw });
-        }
-      }
+    el("line", { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, class: "axis" }, svg);
+    const every = o.xTickEvery(W);
+    o.xs.forEach((x, i) => {
+      if (!every(i)) return;
+      el("line", { x1: X(i), x2: X(i), y1: H - m.b, y2: H - m.b + 4, class: "axis" }, svg);
+      const tx = el("text", { x: X(i), y: H - m.b + 16, "text-anchor": "middle" }, svg); tx.textContent = o.xFmt(x, i);
     });
-    scatterChart(document.getElementById("chartScatter"), points);
-
-    // --- stat row ---
-    let mostRecent = null;
-    for (const d of days) {
-      const rec = latestOkRecord(demandByDay[d] || []);
-      if (rec && (!mostRecent || rec.ts_ist > mostRecent.ts_ist)) mostRecent = rec;
+    (o.marks || []).forEach(mk => {
+      const i = o.xs.indexOf(mk.x); if (i < 0) return;
+      el("line", { x1: X(i), x2: X(i), y1: m.t, y2: H - m.b, class: "gridline", "stroke-dasharray": "2 3" }, svg);
+      const tx = el("text", { x: X(i) + 3, y: m.t + 10 }, svg); tx.textContent = mk.label;
+    });
+    o.series.forEach(s => {
+      let d = "", pen = false;
+      s.values.forEach((v, i) => {
+        if (v == null) { pen = false; return; }
+        d += (pen ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1); pen = true;
+      });
+      const p = el("path", { d, fill: "none", "stroke-width": s.width || 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+      p.style.stroke = s.color;
+      if (s.dash) p.setAttribute("stroke-dasharray", s.dash);
+    });
+    // hover
+    const cross = el("line", { y1: m.t, y2: H - m.b, class: "cross", visibility: "hidden" }, svg);
+    const dots = o.series.map(s => { const c = el("circle", { r: 4, visibility: "hidden", "stroke-width": 2 }, svg); c.style.fill = s.color; c.style.stroke = "var(--panel)"; return c; });
+    const hit = el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, class: "hit" }, svg);
+    function move(ev) {
+      const r = svg.getBoundingClientRect();
+      const px = (ev.clientX - r.left) * (W / r.width);
+      const i = Math.max(0, Math.min(n - 1, Math.round((px - m.l) / (W - m.l - m.r) * (n - 1))));
+      cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i)); cross.setAttribute("visibility", "visible");
+      o.series.forEach((s, k) => {
+        const v = s.values[i];
+        if (v == null) { dots[k].setAttribute("visibility", "hidden"); return; }
+        dots[k].setAttribute("cx", X(i)); dots[k].setAttribute("cy", Y(v)); dots[k].setAttribute("visibility", "visible");
+      });
+      showTip(ev, o.tipTitle(o.xs[i], i), o.series.map(s => ({ name: s.name, color: s.color, value: s.values[i] == null ? "no data" : o.tipFmt(s.values[i]) })));
     }
-    document.getElementById("statLatestDemand").textContent = mostRecent
-      ? mostRecent.demand_met_mw.toLocaleString()
-      : "–";
-    const todayPeak = dailyPeak(demandByDay[latestDay] || []);
-    document.getElementById("statPeak").textContent = todayPeak ? todayPeak.toLocaleString() : "–";
-    if (latestDay === today) document.getElementById("statPeakLabel").textContent = "Peak so far today (MW)";
-    else document.getElementById("statPeakLabel").textContent = `Peak on ${shortLabel(latestDay)} (MW)`;
-    // coverage and full days count only hours that could have been collected
-    const totalHours = days.reduce((sum, d) => sum + Math.min(hoursCaptured(demandByDay[d] || []), expectedHours(d)), 0);
-    const totalExpected = days.reduce((sum, d) => sum + expectedHours(d), 0);
-    document.getElementById("statCoverage").textContent =
-      Math.round((100 * totalHours) / totalExpected) + "%";
-    const pastDays = days.filter((d) => d !== today);
-    const fullDays = pastDays.filter((d) => hoursCaptured(demandByDay[d] || []) >= 22).length;
-    document.getElementById("statDays").textContent = `${fullDays}/${pastDays.length}`;
-    document.getElementById("statRow").style.display = "flex";
-
-    // --- last updated + status ---
-    if (mostRecent) {
-      document.getElementById("lastUpdated").textContent =
-        "Last updated: " + mostRecent.ts_ist.replace("T", " ") + " (source's last successful reading)";
-    }
-    statusEl.style.display = "none";
-  } catch (err) {
-    statusEl.className = "status-line error";
-    statusEl.textContent =
-      "Could not load live data from GitHub (" + err.message + "). This page fetches directly from " +
-      "raw.githubusercontent.com — check your connection or try again shortly.";
+    function leave() { cross.setAttribute("visibility", "hidden"); dots.forEach(d => d.setAttribute("visibility", "hidden")); hideTip(); }
+    hit.addEventListener("pointermove", move); hit.addEventListener("pointerdown", move);
+    hit.addEventListener("pointerleave", leave);
   }
-}
 
-main();
+  function legend(host, items) {
+    host.innerHTML = "";
+    items.forEach(it => {
+      const k = document.createElement("span"); k.className = "key";
+      const sw = document.createElement("span"); sw.className = "sw" + (it.dash ? " dash" : "");
+      sw.style.background = it.color; sw.style.color = it.color;
+      k.append(sw, document.createTextNode(it.name)); host.appendChild(k);
+    });
+  }
+
+  // ---------- stats
+  const best = M[BEST];
+  document.getElementById("badge").textContent = `Finished project · data ${dayLabel(D.start)} – ${dayLabel(D.end)} 2026`;
+  document.getElementById("statHours").textContent = `${(S.data.hours_collected / S.data.hours_possible * 100).toFixed(1)}%`;
+  document.getElementById("statHoursL").textContent = `of hours collected (${fmt(S.data.hours_collected)} of ${fmt(S.data.hours_possible)})`;
+  document.getElementById("statMape").textContent = best.mape.toFixed(2) + "%";
+  document.getElementById("statMapeL").textContent = `average hourly error, ${NAMES[BEST]}`;
+  document.getElementById("statSkillSn").textContent = pct(best.skill_vs_seasonal_naive, 0);
+  document.getElementById("statSkillP").textContent = pct(best.skill_vs_persistence, 0);
+  if (best.skill_vs_persistence_ci95[0] <= 0)
+    document.getElementById("statSkillPL").textContent = "better than yesterday's curve (not significant)";
+
+  // ---------- charts
+  const tickDays = (xs, W, minGap) => {
+    const days = xs.length / 24, per = Math.max(1, Math.ceil(days / ((W - 64) / minGap)));
+    const steps = [1, 2, 7, 14, 28, 56]; const step = steps.find(s => s >= per) || 56;
+    return i => xs[i].endsWith("T00") && (Math.round(i / 24) % step === 0);
+  };
+  function drawAll() {
+    const host = document.getElementById("chartAll");
+    lineChart(host, {
+      xs: D.hours, aria: "Hourly Maharashtra demand from " + D.start + " to " + D.end,
+      series: [{ name: "Demand", color: "var(--s1)", values: D.demand_mw, width: 1.25 }],
+      yFmt: v => (v / 1000) + " GW", tipFmt: v => fmt(v) + " MW",
+      xTickEvery: W => tickDays(D.hours, W, 70), xFmt: x => dayLabel(x),
+      tipTitle: x => `${weekday(x)} ${dayLabel(x)}, ${x.slice(11)}:00` + (D.holidays[x.slice(0, 10)] ? " · " + D.holidays[x.slice(0, 10)] : ""),
+      marks: [{ x: "2026-11-08T00", label: "Diwali" }, { x: "2026-09-14T00", label: "Ganesh Chaturthi" }],
+      height: 260
+    });
+  }
+
+  function drawScores() {
+    const host = document.getElementById("chartScores"); host.innerHTML = "";
+    const ms = S.models.slice().sort((a, b) => a.mape - b.mape);
+    const W = Math.max(300, host.clientWidth), rowH = 34, lab = Math.min(190, W * 0.42), H = ms.length * rowH + 8;
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "MAPE per method" }, host);
+    const max = Math.max(...ms.map(m => m.mape)) * 1.15;
+    const X = v => lab + v / max * (W - lab - 12);
+    ms.forEach((m, i) => {
+      const y = i * rowH + 6;
+      const t = el("text", { x: lab - 8, y: y + 15, "text-anchor": "end", class: "lbl" }, svg); t.textContent = NAMES[m.id];
+      const r = el("rect", { x: lab, y, width: Math.max(2, X(m.mape) - lab), height: 20, rx: 4 }, svg);
+      r.style.fill = BASELINES.has(m.id) ? "var(--base)" : "var(--s1)";
+      const v = el("text", { x: X(m.mape) + 6, y: y + 15, class: "lbl" }, svg); v.textContent = m.mape.toFixed(2) + "%";
+      const hit = el("rect", { x: 0, y: y - 4, width: W, height: rowH, class: "hit" }, svg);
+      const rows = [
+        { name: "MAPE", value: m.mape.toFixed(2) + "%" }, { name: "Average miss", value: fmt(m.mae_mw) + " MW" },
+        { name: "vs last week", value: pct(m.skill_vs_seasonal_naive) }, { name: "vs yesterday", value: pct(m.skill_vs_persistence) }];
+      hit.addEventListener("pointermove", ev => showTip(ev, NAMES[m.id], rows));
+      hit.addEventListener("pointerleave", hideTip);
+    });
+    const tb = document.getElementById("scoreTable");
+    tb.innerHTML = "<thead><tr><th>Method</th><th>MAPE</th><th>Avg miss (MW)</th><th>RMSE (MW)</th><th>Daily-peak MAPE</th><th>Skill vs last week (95% CI)</th><th>Skill vs yesterday (95% CI)</th></tr></thead>";
+    const body = document.createElement("tbody");
+    ms.forEach(m => {
+      const tr = document.createElement("tr");
+      [NAMES[m.id], m.mape.toFixed(2) + "%", fmt(m.mae_mw), fmt(m.rmse_mw), m.daily_peak_mape.toFixed(2) + "%",
+        `${pct(m.skill_vs_seasonal_naive)} (${pct(m.skill_ci95[0])} to ${pct(m.skill_ci95[1])})`,
+        `${pct(m.skill_vs_persistence)} (${pct(m.skill_vs_persistence_ci95[0])} to ${pct(m.skill_vs_persistence_ci95[1])})`
+      ].forEach(c => { const td = document.createElement("td"); td.textContent = c; tr.appendChild(td); });
+      body.appendChild(tr);
+    });
+    tb.appendChild(body);
+    document.getElementById("scoreDesc").textContent =
+      `Average hourly error (MAPE) over ${S.test_days} test days, ${dayLabel(S.first_test_day)} – ${dayLabel(S.last_test_day)}. Lower is better. Grey = simple baselines, blue = trained models. Hover a bar for details.`;
+  }
+
+  // forecast-vs-actual day explorer
+  const testDays = D.daily_mape.dates;
+  const DAY_SERIES = [
+    { id: "actual", name: "Actual", color: COLOR.actual, width: 2.5 },
+    { id: BEST, name: NAMES[BEST], color: COLOR[BEST] },
+    { id: "persistence", name: NAMES.persistence, color: COLOR.persistence, dash: "5 4" },
+    { id: "seasonal_naive", name: NAMES.seasonal_naive, color: COLOR.seasonal_naive, dash: "2 4" }
+  ];
+  const sel = document.getElementById("daySelect");
+  testDays.forEach(d => { const op = document.createElement("option"); op.value = d; op.textContent = `${weekday(d)} ${dayLabel(d)}` + (D.holidays[d] ? " · " + D.holidays[d] : ""); sel.appendChild(op); });
+  sel.value = "2026-11-08";
+  if (!sel.value) sel.value = testDays[testDays.length - 1];
+  function drawDay() {
+    const d = sel.value, i0 = D.test_hours.indexOf(d + "T00");
+    const pick = arr => arr.slice(i0, i0 + 24);
+    const k = testDays.indexOf(d);
+    const series = DAY_SERIES.map(s => ({ ...s, values: s.id === "actual" ? pick(D.actual) : pick(D.pred[s.id]) }));
+    lineChart(document.getElementById("chartDay"), {
+      xs: D.test_hours.slice(i0, i0 + 24), series, aria: "Forecast vs actual demand on " + d,
+      yFmt: v => (v / 1000).toFixed(v % 1000 ? 1 : 0) + " GW", tipFmt: v => fmt(v) + " MW",
+      xTickEvery: W => (i => i % (W < 500 ? 6 : 3) === 0), xFmt: x => x.slice(11) + ":00",
+      tipTitle: x => `${dayLabel(x)}, ${x.slice(11)}:00`, height: 280
+    });
+    document.getElementById("dayDesc").textContent =
+      `Error that day: ${NAMES[BEST]} ${D.daily_mape[BEST][k].toFixed(1)}%, yesterday's curve ${D.daily_mape.persistence[k].toFixed(1)}%, last week's curve ${D.daily_mape.seasonal_naive[k].toFixed(1)}%.` +
+      (D.holidays[d] ? ` Holiday: ${D.holidays[d]}.` : "");
+    document.getElementById("prevDay").disabled = k <= 0;
+    document.getElementById("nextDay").disabled = k >= testDays.length - 1;
+  }
+  legend(document.getElementById("legendDay"), DAY_SERIES);
+  sel.addEventListener("change", drawDay);
+  document.getElementById("prevDay").addEventListener("click", () => { const k = testDays.indexOf(sel.value); if (k > 0) { sel.value = testDays[k - 1]; drawDay(); } });
+  document.getElementById("nextDay").addEventListener("click", () => { const k = testDays.indexOf(sel.value); if (k < testDays.length - 1) { sel.value = testDays[k + 1]; drawDay(); } });
+
+  const ERR_SERIES = [
+    { id: BEST, name: NAMES[BEST], color: COLOR[BEST] },
+    { id: "persistence", name: NAMES.persistence, color: COLOR.persistence, dash: "5 4" },
+    { id: "seasonal_naive", name: NAMES.seasonal_naive, color: COLOR.seasonal_naive, dash: "2 4" }
+  ];
+  function drawDaily() {
+    lineChart(document.getElementById("chartDaily"), {
+      xs: testDays, series: ERR_SERIES.map(s => ({ ...s, values: D.daily_mape[s.id] })), yMin: 0,
+      aria: "Daily MAPE per test day", yFmt: v => v + "%", tipFmt: v => v.toFixed(1) + "%",
+      xTickEvery: W => (i => i % (W < 420 ? 21 : 14) === 0), xFmt: x => dayLabel(x),
+      tipTitle: x => `${weekday(x)} ${dayLabel(x)}` + (D.holidays[x] ? " · " + D.holidays[x] : ""), height: 240
+    });
+    legend(document.getElementById("legendDaily"), ERR_SERIES);
+  }
+  function drawHour() {
+    const hrs = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, "0"));
+    lineChart(document.getElementById("chartHour"), {
+      xs: hrs, series: ERR_SERIES.map(s => ({ ...s, values: D.by_hour_mape[s.id] })), yMin: 0,
+      aria: "MAPE by hour of day", yFmt: v => v + "%", tipFmt: v => v.toFixed(1) + "%",
+      xTickEvery: () => (i => i % 3 === 0), xFmt: x => x + ":00", tipTitle: x => x + ":00", height: 240
+    });
+    legend(document.getElementById("legendHour"), ERR_SERIES);
+  }
+
+  function drawScatter() {
+    const host = document.getElementById("chartScatter"); host.innerHTML = "";
+    const pts = [];
+    D.hours.forEach((h, i) => { const t = D.temp_obs_c[i], y = D.demand_mw[i]; if (t != null && y != null) pts.push([t, y, h]); });
+    const W = Math.max(300, host.clientWidth), H = 260, m = { l: 52, r: 12, t: 10, b: 30 };
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Temperature vs demand, hourly" }, host);
+    const tx = pts.map(p => p[0]), ty = pts.map(p => p[1]);
+    let x0 = Math.floor(Math.min(...tx)), x1 = Math.ceil(Math.max(...tx));
+    const yt = niceTicks(Math.min(...ty) * 0.97, Math.max(...ty) * 1.02, 5);
+    const y0 = yt[0], y1 = yt[yt.length - 1];
+    const X = v => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r), Y = v => m.t + (1 - (v - y0) / (y1 - y0)) * (H - m.t - m.b);
+    yt.forEach(t => { el("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), class: "gridline" }, svg); const a = el("text", { x: m.l - 6, y: Y(t) + 4, "text-anchor": "end" }, svg); a.textContent = (t / 1000) + " GW"; });
+    niceTicks(x0, x1, 6).forEach(t => { const a = el("text", { x: X(t), y: H - m.b + 16, "text-anchor": "middle" }, svg); a.textContent = t + "°C"; });
+    el("line", { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, class: "axis" }, svg);
+    const g = el("g", {}, svg);
+    pts.forEach(p => { const c = el("circle", { cx: X(p[0]).toFixed(1), cy: Y(p[1]).toFixed(1), r: 2, "fill-opacity": 0.35 }, g); c.style.fill = "var(--s1)"; });
+    const ring = el("circle", { r: 5, visibility: "hidden", fill: "none", "stroke-width": 2 }, svg); ring.style.stroke = "var(--text)";
+    const hit = el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, class: "hit" }, svg);
+    hit.addEventListener("pointermove", ev => {
+      const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * W / r.width, py = (ev.clientY - r.top) * W / r.width;
+      let bestP = null, bd = 1e9;
+      pts.forEach(p => { const d = (X(p[0]) - px) ** 2 + (Y(p[1]) - py) ** 2; if (d < bd) { bd = d; bestP = p; } });
+      if (!bestP || bd > 400) { ring.setAttribute("visibility", "hidden"); hideTip(); return; }
+      ring.setAttribute("cx", X(bestP[0])); ring.setAttribute("cy", Y(bestP[1])); ring.setAttribute("visibility", "visible");
+      showTip(ev, `${dayLabel(bestP[2])}, ${bestP[2].slice(11)}:00`, [{ name: "Demand", value: fmt(bestP[1]) + " MW" }, { name: "Temperature", value: bestP[0].toFixed(1) + "°C" }]);
+    });
+    hit.addEventListener("pointerleave", () => { ring.setAttribute("visibility", "hidden"); hideTip(); });
+  }
+
+  // ---------- text
+  function li(ul, html) { const l = document.createElement("li"); l.innerHTML = html; ul.appendChild(l); }
+  const v = document.getElementById("verdict");
+  const p = M.persistence, sn = M.seasonal_naive;
+  li(v, `<strong>The models clearly beat last week's curve.</strong> ${NAMES[BEST]} misses by ${best.mape.toFixed(2)}% on average, against ${sn.mape.toFixed(2)}% for seasonal-naive: ${pct(best.skill_vs_seasonal_naive, 0)} skill, 95% range ${pct(best.skill_ci95[0], 0)} to ${pct(best.skill_ci95[1], 0)}.`);
+  li(v, best.skill_vs_persistence_ci95[0] > 0
+    ? `<strong>They also beat yesterday's curve</strong> (${pct(best.skill_vs_persistence, 0)}).`
+    : `<strong>They do not clearly beat yesterday's curve.</strong> Persistence misses by ${p.mape.toFixed(2)}%; the best model is ${pct(best.skill_vs_persistence, 0)} better, but the 95% range (${pct(best.skill_vs_persistence_ci95[0], 0)} to ${pct(best.skill_vs_persistence_ci95[1], 0)}) includes zero, and it wins on only ${Math.round(best.days_better_than_persistence * 100)}% of days. Yesterday is already a very strong guess for Maharashtra.`);
+  li(v, `<strong>Weather adds little in autumn.</strong> XGBoost scores ${M.xgb.mape.toFixed(2)}% with day-ahead weather and ${M.xgb_noweather.mape.toFixed(2)}% without. Summer heat would be the real test.`);
+  li(v, `<strong>Festivals are the big misses.</strong> The data holds one Diwali, so no model could learn it before it happened. Worst day: ${dayLabel(Object.keys(S.worst_days_best_model)[0])}, ${Object.values(S.worst_days_best_model)[0].toFixed(1)}%.`);
+
+  const md = document.getElementById("method");
+  li(md, `<strong>Data:</strong> a script on a home server (Synology NAS) read live Maharashtra demand every hour from ${dayLabel(D.start)} to ${dayLabel(D.end)} 2026 and saved it to the public repo. ${fmt(S.data.hours_collected)} of ${fmt(S.data.hours_possible)} hours collected. ${S.data.removed_zero} zero reading and ${S.data.removed_frozen} hours where the portal froze (same value 3+ hours) were removed.`);
+  li(md, `<strong>Task:</strong> at midnight, forecast all 24 hours of the coming day, using demand up to 23:00 the day before.`);
+  li(md, `<strong>Weather:</strong> the day-ahead weather <em>forecast</em> (Open-Meteo previous-day runs), not the weather that actually happened, so the test never peeks at the future.`);
+  li(md, `<strong>Rolling test:</strong> for each of ${S.test_days} test days, every model was retrained on all earlier days only. The first ${S.min_train_days} days were training only. Model settings were fixed before the test, not tuned on it.`);
+  li(md, `<strong>Baselines:</strong> persistence (same hour yesterday), seasonal-naive (same hour, same weekday last week) and a 7-day average. <strong>Skill</strong> = 1 − model error ÷ baseline error; 95% ranges from a 2,000-sample bootstrap over days.`);
+  li(md, `<strong>Models:</strong> ridge regression and XGBoost on yesterday's and last week's demand, the hour, weekday, Maharashtra public holidays, and the weather forecast.`);
+
+  // ---------- draw + redraw on resize
+  function drawAllCharts() { drawAll(); drawScores(); drawDay(); drawDaily(); drawHour(); drawScatter(); }
+  drawAllCharts();
+  let lastW = innerWidth, rt;
+  addEventListener("resize", () => { if (innerWidth === lastW) return; lastW = innerWidth; clearTimeout(rt); rt = setTimeout(drawAllCharts, 150); });
+})();

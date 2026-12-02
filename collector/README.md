@@ -1,5 +1,7 @@
 # Grid Pulse — Collector
 
+> **Stopped 3 December 2026.** Ran on the NAS from 10 Aug to 2 Dec 2026. Kept here as a record of how the data was collected.
+
 Accumulates the on-the-record dataset: **Maharashtra electricity demand** (live, from
 vidyutpravah.in) and **weather** (Open-Meteo), one reading per hourly slot, committed back to the repo by
 **the Synology NAS** (`run_and_push.py`, every 15 min — see "Where each collector runs").

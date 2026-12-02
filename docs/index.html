@@ -3,78 +3,99 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Grid Pulse — Maharashtra demand dashboard</title>
-<meta name="description" content="Live electricity demand collection dashboard for Maharashtra, India. On-the-record data collection; forecasting not started yet.">
+<title>Grid Pulse — Maharashtra demand forecasting</title>
+<meta name="description" content="115 days of hourly Maharashtra electricity demand, collected from public grid dashboards, and an honest day-ahead forecasting backtest against simple baselines.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="wrap">
   <header class="top">
-    <h1>Grid Pulse</h1>
-    <div class="sub">Maharashtra electricity demand — data collection dashboard</div>
+    <div>
+      <h1>Grid Pulse</h1>
+      <p class="sub">Maharashtra electricity demand: hourly data I collected, and an honest test of day-ahead forecasts.</p>
+    </div>
+    <span class="badge" id="badge">Finished project</span>
   </header>
 
-  <div id="status" class="status-line">Loading data from GitHub…</div>
+  <noscript><p class="status-line">This page needs JavaScript to draw its charts.</p></noscript>
+  <div id="status" class="status-line" hidden></div>
 
-  <div class="stat-row" id="statRow" style="display:none">
-    <div class="stat"><div class="n" id="statLatestDemand">–</div><div class="l">Latest demand (MW)</div></div>
-    <div class="stat"><div class="n" id="statPeak">–</div><div class="l" id="statPeakLabel">Today's peak (MW)</div></div>
-    <div class="stat"><div class="n" id="statCoverage">–</div><div class="l">Coverage, last 14d</div></div>
-    <div class="stat"><div class="n" id="statDays">–</div><div class="l">Full days (before today)</div></div>
+  <section class="stat-row" aria-label="Key numbers">
+    <div class="stat"><div class="n" id="statHours">–</div><div class="l" id="statHoursL">hours of demand collected</div></div>
+    <div class="stat"><div class="n" id="statMape">–</div><div class="l" id="statMapeL">best model error (MAPE)</div></div>
+    <div class="stat"><div class="n" id="statSkillSn">–</div><div class="l">better than last week's curve</div></div>
+    <div class="stat"><div class="n" id="statSkillP">–</div><div class="l" id="statSkillPL">better than yesterday's curve</div></div>
+  </section>
+
+  <section class="card">
+    <h2>Hourly demand, whole collection period</h2>
+    <p class="desc">"Demand Met" in MW, read every hour from the Ministry of Power's public dashboards. Demand rises as the monsoon ends (September → October) and dips over Diwali.</p>
+    <div class="chart" id="chartAll"></div>
+  </section>
+
+  <section class="card">
+    <h2>How well each method forecast the next day</h2>
+    <p class="desc" id="scoreDesc">Average error over every test day (lower is better). Grey bars are simple baselines; blue bars are trained models.</p>
+    <div class="chart" id="chartScores"></div>
+    <details>
+      <summary>Show all numbers</summary>
+      <div class="table-wrap"><table id="scoreTable"></table></div>
+    </details>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Forecast vs actual, one day at a time</h2>
+      <div class="picker">
+        <button type="button" id="prevDay" aria-label="Previous day">‹</button>
+        <select id="daySelect" aria-label="Test day"></select>
+        <button type="button" id="nextDay" aria-label="Next day">›</button>
+      </div>
+    </div>
+    <p class="desc" id="dayDesc"></p>
+    <div class="chart" id="chartDay"></div>
+    <div class="legend" id="legendDay"></div>
+  </section>
+
+  <div class="grid two-col">
+    <section class="card">
+      <h2>Error per test day</h2>
+      <p class="desc">Daily MAPE. Spikes are festivals: Ganesh Chaturthi, Dussehra and Diwali.</p>
+      <div class="chart" id="chartDaily"></div>
+      <div class="legend" id="legendDaily"></div>
+    </section>
+    <section class="card">
+      <h2>Error by hour of day</h2>
+      <p class="desc">Average MAPE for each hour, over all test days.</p>
+      <div class="chart" id="chartHour"></div>
+      <div class="legend" id="legendHour"></div>
+    </section>
   </div>
 
   <div class="grid two-col">
-    <div class="card">
-      <h2>Today vs. same day last week</h2>
-      <p class="desc">Maharashtra hourly "Demand Met" (MW). Gaps in the line are hours the collector could not reach a source.</p>
-      <svg id="chartWeek" viewBox="0 0 460 240" preserveAspectRatio="xMidYMid meet"></svg>
-      <div class="legend">
-        <span><span class="swatch" style="background:var(--accent)"></span><span id="legToday">today</span></span>
-        <span><span class="swatch" style="background:var(--accent-2)"></span><span id="legLastWeek">last week</span></span>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Daily peak demand</h2>
-      <p class="desc">Highest MW reading captured each day, last 14 days.</p>
-      <svg id="chartPeak" viewBox="0 0 460 240" preserveAspectRatio="xMidYMid meet"></svg>
-    </div>
+    <section class="card">
+      <h2>Temperature vs demand</h2>
+      <p class="desc">Each dot is one hour. Population-weighted temperature over Mumbai, Pune, Nagpur and Nashik.</p>
+      <div class="chart" id="chartScatter"></div>
+    </section>
+    <section class="card">
+      <h2>What the test shows</h2>
+      <ul class="verdict" id="verdict"></ul>
+    </section>
   </div>
 
-  <div class="card health-wrap" style="margin-top:16px">
-    <h2>Collection health</h2>
-    <p class="desc">Hours successfully captured out of 24, per day (last 14 days). Green = complete, yellow = partial, red = mostly missed.</p>
-    <div class="health-strip" id="healthStrip"></div>
-  </div>
-
-  <div class="grid two-col" style="margin-top:16px">
-    <div class="card">
-      <h2>Temperature vs. demand</h2>
-      <p class="desc">Each point is one hourly reading, last 14 days. Maharashtra population-weighted temperature.</p>
-      <svg id="chartScatter" viewBox="0 0 460 240" preserveAspectRatio="xMidYMid meet"></svg>
-    </div>
-
-    <div class="card">
-      <h2>About this data</h2>
-      <p class="desc" style="margin-bottom:8px">
-        Collected hourly by a small script on a home server since <strong>10 August 2026</strong>,
-        from the Ministry of Power's public live grid dashboards. Forecasting has
-        <strong>not started</strong> — this page shows collected data only, no predictions.
-      </p>
-      <p class="desc" style="margin-bottom:0">
-        Data, source, and methodology: see the
-        <a href="https://github.com/KrishSachdev/grid-pulse#readme" target="_blank" rel="noopener">project README</a>
-        and <a href="https://github.com/KrishSachdev/grid-pulse/blob/main/PLAN.md" target="_blank" rel="noopener">PLAN.md</a>.
-      </p>
-    </div>
-  </div>
+  <section class="card">
+    <h2>How the test was run</h2>
+    <ul class="method" id="method"></ul>
+  </section>
 
   <footer>
-    <div id="lastUpdated">Last updated: —</div>
-    <div>Data source: <a href="https://raw.githubusercontent.com/KrishSachdev/grid-pulse/main/data/" target="_blank" rel="noopener">raw.githubusercontent.com/KrishSachdev/grid-pulse</a> · fetched live in your browser, no build step.</div>
+    <p>Code, data and the full write-up: <a href="https://github.com/KrishSachdev/grid-pulse">github.com/KrishSachdev/grid-pulse</a>. Demand from vidyutpravah.in and meritindia.in (Ministry of Power); weather from Open-Meteo.</p>
+    <p>Static page. All numbers come from <code>data/data.js</code>, made by <code>python -m backtest.run_backtest</code>.</p>
   </footer>
 </div>
-
-<script src="app.js?v=2026-09-26b"></script>
+<div class="tip" id="tip" role="status" hidden></div>
+<script src="data/data.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

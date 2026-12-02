@@ -1,25 +1,23 @@
 # Grid Pulse dashboard
 
-A static, dependency-free dashboard for the collected Maharashtra demand + weather data. No build step, no CDN, no framework — three files: `index.html`, `style.css`, `app.js`.
+A static page: `index.html`, `style.css`, `app.js` and `data/data.js`. No build step, no libraries, no network calls. Charts are inline SVG drawn by `app.js`.
 
-## How it works
+## Data
 
-`app.js` fetches JSONL files directly from `raw.githubusercontent.com/KrishSachdev/grid-pulse/main/data/raw/...` in the visitor's browser (that endpoint sends permissive CORS headers, so this works from any static host). It pulls the last 14 IST calendar days of demand + weather, then draws everything as inline SVG built by hand with small helper functions in `app.js` — no charting library.
-
-Because it fetches from GitHub at page-load time, the dashboard is always as fresh as the repo, wherever this folder is hosted (GitHub Pages, or opened locally).
+`data/data.js` sets `window.GP_DATA`. It is written by `python -m backtest.run_backtest` and holds the cleaned hourly demand and observed temperature (10 Aug – 2 Dec 2026), every test-day forecast from every method, and the backtest scores. It is a `.js` file (not `.json`) so the page also works when opened straight from disk.
 
 ## What's on it
 
-- **Today vs. same day last week** — hourly demand line chart, two series.
-- **Daily peak demand** — bar chart, last 14 days.
-- **Collection health** — a strip of 14 day-cells, colored by hours captured out of 24 (green ≥22, yellow ≥12, red below).
-- **Temperature vs. demand** — scatter plot over the same 14-day window.
-- **Last updated** — timestamp of the most recent successful reading found.
+- Key numbers: collection coverage, best model error, skill against both baselines.
+- Hourly demand for the whole collection period.
+- Error (MAPE) per method, with a full numbers table.
+- Forecast vs actual for any test day (day picker).
+- Error per test day and per hour of day.
+- Temperature vs demand.
+- What the test shows, and how it was run.
 
-## Honest failure mode
-
-If GitHub is unreachable or the expected files are missing, the page shows a plain error message instead of silently rendering an empty or fake-looking chart.
+Hover any chart for exact values. Light and dark mode follow the system setting.
 
 ## Hosting
 
-Nothing to build. To publish on GitHub Pages: repo Settings → Pages → deploy from `main` branch, folder `/docs` (Pages can only serve the repo root or `/docs`). No server, no npm install, no secrets involved.
+GitHub repo → Settings → Pages → Deploy from a branch → `main`, folder `/docs`.
