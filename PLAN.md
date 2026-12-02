@@ -153,7 +153,7 @@ No code was edited. If either of the above is ever worth fixing, remember: **the
 
 **3. Dashboard (`docs/`).** Rebuilt as a static snapshot: `docs/data/data.js` (written by `run_backtest.py`) instead of live fetches from raw.githubusercontent. Key numbers, full hourly series, method scores + table, day-by-day forecast vs actual picker, error per day / per hour, temp vs demand, verdict, method. Light + dark, hover tooltips. Checked in headless Chrome at desktop and phone width.
 
-**4. README** rewritten as a finished project (results table, how the test was honest, data, how to rerun). Krish commits + pushes (commands in the thread reply), then turns on Pages (`main` / `/docs`).
+**4. README** rewritten as a finished project (results table, how the test was honest, data, how to rerun). Committed and pushed 2026-12-03 as `1d7d116` (Krish asked Claude to run git this time). Left for Krish: turn on Pages (`main` / `/docs`) and disable the NAS task.
 
 ## Timeline snapshot
 
