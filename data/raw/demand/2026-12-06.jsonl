@@ -1,1 +1,2 @@
 {"ts_ist": "2026-12-06T00:00:02+05:30", "ts_utc": "2026-12-05T18:30:02+00:00", "slot": "2026-12-06T00:00", "state": "maharashtra", "ok": true, "source": "vidyutpravah", "url": "https://vidyutpravah.in/state-data/maharashtra", "demand_met_mw": 23341, "prev_demand_met_mw": 23130}
+{"ts_ist": "2026-12-06T01:00:02+05:30", "ts_utc": "2026-12-05T19:30:02+00:00", "slot": "2026-12-06T01:00", "state": "maharashtra", "ok": true, "source": "vidyutpravah", "url": "https://vidyutpravah.in/state-data/maharashtra", "demand_met_mw": 23231, "prev_demand_met_mw": 22968}
